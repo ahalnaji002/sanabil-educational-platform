@@ -46,7 +46,7 @@ export const reorderSubjectsBodySchema = z.object({
   gradeId: z.number().int().positive(),
   items: z.array(subjectOrderItemSchema).min(1).refine(
     (items) => new Set(items.map(({ id }) => id)).size === items.length,
-    { message: "Subject IDs must be unique", path: ["items"] },
+    { error: "Subject IDs must be unique", path: ["items"] },
   ),
 }).strict();
 

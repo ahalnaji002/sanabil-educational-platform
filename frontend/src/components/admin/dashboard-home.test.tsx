@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("./admin-context", () => ({ useAdmin: () => ({ name: "مدير سنابل", role: "ADMIN" }) }));
 vi.mock("../../services/admin-dashboard-service", () => ({ adminDashboardService: { getSummary: () => Promise.resolve({ activeGrades: 3, activeSubjects: 10, activeDriveLinks: 8, activeAnnouncements: 2 }) } }));
 import { DashboardHome } from "./dashboard-home";
+
+afterEach(cleanup);
 
 describe("DashboardHome", () => {
   it("links all implemented sections and renders real counts", async () => {
