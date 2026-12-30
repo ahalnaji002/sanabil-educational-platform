@@ -67,7 +67,7 @@ The production deployment script:
 4. Builds the backend.
 5. Verifies `backend/dist/server.js`.
 6. Applies pending Prisma migrations.
-7. Restarts `sanabil-backend` through PM2.
+7. Restarts the `sanabil` systemd service.
 8. Checks the production health endpoint.
 
 The production health endpoint is:
@@ -78,9 +78,9 @@ https://api.sanabil-platform.space/api/health
 
 Deployment succeeds only when the endpoint returns HTTP 200.
 
-On failure, the script prints the response and recent PM2 logs, exits unsuccessfully, and does not report a successful deployment.
+On failure, the script prints the response and recent service logs, exits unsuccessfully, and does not report a successful deployment.
 
-On success, it persists the PM2 process list.
+On success, it confirms that the service is active.
 
 ## Persistent production data
 
@@ -717,7 +717,7 @@ The script is:
 
 The monitor verifies both:
 
-1. PM2 process status for `sanabil-backend`.
+1. systemd state of the `sanabil` service.
 2. HTTP status of the production health endpoint.
 
 Health endpoint:
@@ -729,7 +729,7 @@ https://api.sanabil-platform.space/api/health
 A healthy backend requires:
 
 ```text
-PM2 status = online
+systemctl is-active sanabil = active
 HTTP status = 200
 ```
 
@@ -750,7 +750,7 @@ The health check runs every:
 
 The monitor sends a Telegram alert when the backend becomes unhealthy.
 
-When both PM2 and the API become healthy again, it sends a recovery notification.
+When both the service and the API become healthy again, it sends a recovery notification.
 
 The health state is stored in:
 
@@ -792,85 +792,35 @@ journalctl -u sanabil-health-monitor.service -n 50 --no-pager
 
 ---
 
-# PM2 process management
+# Process management
 
-The production backend is managed by PM2 under:
+The production backend runs as the systemd service `sanabil`, under the unprivileged system user `sanabil` (no login shell), and listens on `127.0.0.1:5001` only. Nginx is the only public entry point.
 
-```text
-sanabil-backend
-```
-
-Check application status with:
-
-```bash
-pm2 list
-```
-
-The expected production state is:
+The unit file is:
 
 ```text
-sanabil-backend = online
+/etc/systemd/system/sanabil.service
 ```
 
-After process configuration changes, persist the PM2 process list:
+Check and restart it with:
 
 ```bash
-pm2 save
+systemctl status sanabil --no-pager
+systemctl restart sanabil
 ```
+
+The code stays owned by root. The service user can only read `backend/.env` (`root:sanabil`, mode `640`) and write to `backend/uploads`.
+
+PM2 no longer runs Sanabil. Do not start an old `sanabil-backend` PM2 entry, because it uses the same port.
 
 ---
 
-# PM2 log rotation
+# Application logs
 
-PM2 application logs are protected against uncontrolled growth using:
-
-```text
-pm2-logrotate
-```
-
-The production configuration is:
-
-```text
-max_size       = 10M
-retain         = 14
-compress       = true
-dateFormat     = YYYY-MM-DD_HH-mm-ss
-workerInterval = 30
-rotateInterval = 0 0 * * *
-rotateModule   = true
-```
-
-This provides both size-based and scheduled log rotation.
-
-Check module configuration:
+Logs go to the systemd journal, which limits its own size:
 
 ```bash
-pm2 conf pm2-logrotate
-```
-
-Check PM2 and module status:
-
-```bash
-pm2 list
-```
-
-`pm2-logrotate` must remain:
-
-```text
-online
-```
-
-Inspect current log usage:
-
-```bash
-du -sh /root/.pm2/logs
-ls -lh /root/.pm2/logs
-```
-
-After changing PM2 module configuration:
-
-```bash
-pm2 save
+journalctl -u sanabil -n 100 --no-pager
 ```
 
 ---
@@ -987,7 +937,7 @@ Telegram alert
 
 Backend / API health
     ↓ every 5 minutes
-PM2 status + /api/health
+systemd state + /api/health
     ↓
 Telegram failure/recovery alert
 
@@ -1005,13 +955,9 @@ Encrypted Google Drive storage
     ↓
 Telegram failure/recovery alert
 
-PM2 logs
+Application logs
     ↓
-pm2-logrotate
-    ↓
-10 MB / daily rotation
-    ↓
-14 retained rotated files
+systemd journal
 ```
 
 ---
@@ -1024,7 +970,7 @@ If GitHub Actions CD is unavailable, connect to the VPS as the restricted deploy
 sudo /usr/local/sbin/deploy-sanabil
 ```
 
-Do not reproduce the script's Git, npm, Prisma, PM2, or health-check steps manually unless diagnosing a failed deployment with appropriate access.
+Do not reproduce the script's Git, npm, Prisma, systemd, or health-check steps manually unless diagnosing a failed deployment with appropriate access.
 
 ---
 
@@ -1040,7 +986,7 @@ Do not reproduce the script's Git, npm, Prisma, PM2, or health-check steps manua
 
 - **Migration failure:** Stop and inspect the Prisma error. Preserve production data, take a backup when risk is present, and never reset the database.
 
-- **Deployment health-check failure:** Use the response and PM2 logs printed by `/opt/sanabil/deploy.sh` to diagnose startup or environment issues, then rerun the wrapper after correction.
+- **Deployment health-check failure:** Use the response and service logs printed by `/opt/sanabil/deploy.sh` to diagnose startup or environment issues, then rerun the wrapper after correction.
 
 - **Local backup failure:** Inspect the backup service logs:
 
@@ -1075,8 +1021,8 @@ Identify large directories before deleting production data.
 - **Backend health alert:** Check:
 
 ```bash
-pm2 list
-pm2 logs sanabil-backend --lines 100
+systemctl status sanabil --no-pager
+journalctl -u sanabil -n 100 --no-pager
 ```
 
 Then verify:
@@ -1084,15 +1030,6 @@ Then verify:
 ```text
 https://api.sanabil-platform.space/api/health
 ```
-
-- **PM2 log growth:** Check:
-
-```bash
-pm2 conf pm2-logrotate
-du -sh /root/.pm2/logs
-```
-
-Verify that `pm2-logrotate` remains online.
 
 - **Nginx failure:** Validate configuration first:
 
@@ -1188,8 +1125,8 @@ The production infrastructure currently includes:
 - Automatic backend CD.
 - Vercel frontend deployment.
 - Restricted VPS deployment user.
-- PM2 process management.
-- PM2 log rotation.
+- systemd service under an unprivileged user.
+- Application logs in the systemd journal.
 - Nginx reverse proxy.
 - HTTPS.
 - Automatic Certbot renewal.
