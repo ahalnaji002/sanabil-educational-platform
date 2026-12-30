@@ -16,6 +16,6 @@ const app = createApp(
   new PrismaGradeRepository(prisma),
 );
 
-app.listen(config.PORT, () => {
+app.listen(config.PORT, "127.0.0.1", () => {
   console.log(`Sanabil API listening on port ${String(config.PORT)}`);
 });
